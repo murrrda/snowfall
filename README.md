@@ -4,6 +4,13 @@ A light winter look for the [Claude Code](https://claude.com/claude-code) deskto
 dunes, falling flakes and pines behind the conversation, all made of particles, with Claude
 Code's mascot in a scarf and the small copy of himself he built from snow.
 
+![A drag through the sky and the snow, three clicks on the mascot, then a short piece of work](media/snowfall.webp)
+
+The same film as [MP4](media/snowfall.mp4). The pictures here are renders of the scene, not
+screenshots of the app, where the conversation sits in front of it.
+
+![The whole scene while Claude works](media/scene.jpg)
+
 He reacts to what happens in the session:
 
 - while Claude works he jogs on the spot, and bits of code (`>` `<` `+` `/` `_`) rise off his head
@@ -12,6 +19,10 @@ He reacts to what happens in the session:
 - click him, or near him, and he bounces; hold the pointer over him and he looks at it
 
 Dragging the mouse leaves a trail of ice glitter in the sky and a small ridge in the snow.
+
+| Clicked | Dragging the mouse |
+| --- | --- |
+| ![The mascot in the air, eyes shut with joy, throwing signs made of particles](media/click.jpg) | ![A ribbon of ice glitter behind the cursor](media/trail.jpg) |
 
 ## Install
 
