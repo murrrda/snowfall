@@ -46,12 +46,9 @@ export const register: Register = on => {
     if (unpainted !== undefined) {
       $.ui.toast(unpainted)
     }
-    const set = await $.theme.set(LOOK)
-
-    // The terminal draws no themes: worth a line in the log, not in every status line.
-    if (!set.isDrawn) {
-      $.ui.log(set.reason)
-    }
+    // Its answer says whether anything draws it yet. At the start of a session nothing does,
+    // and the terminal never will, so there is nothing to tell the person.
+    await $.theme.set(LOOK)
 
     return next(e)
   })
