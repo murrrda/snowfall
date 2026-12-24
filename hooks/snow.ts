@@ -327,8 +327,11 @@ const PINES = table([
   [0.018, 3.1, 150], [0.062, 2.5, 190], [0.105, 3.5, 120], [0.15, 2.9, 145], [0.2, 4, 96],
   [0.79, 4.1, 92], [0.905, 3.3, 128], [0.955, 2.5, 185], [0.99, 3, 150],
 ])
+// How far a tree's own picture reaches to each side and below its foot, in tree heights.
+const PINE_WIDE = 0.5
+const PINE_DEEP = 0.36
 const pines = drawn(
-  { count: 4, instances: 9, cover: 0.12, draw: 'strip' },
+  { count: 4, instances: 9, cover: 0.18, draw: 'strip' },
   (i, n) => {
     const tree = PINES.at(n)
     const u = tree.x
@@ -338,36 +341,52 @@ const pines = drawn(
     const tall = (tree.z * min(size.y, 1100)) / 945
     const side = (i % 2) * 2 - 1
     const up = floor(i / 2)
-    const sway = sin(time * 0.7 + u * 40) * up * 4
-    const sx = u * size.x + side * tall * 0.3 + sway
-    const sy = foot - tall * 0.03 + up * tall * 1.05
+    const height = up * (1.02 + PINE_DEEP) - PINE_DEEP
+    // It sways from the foot, which stays where it is.
+    const sway = sin(time * 0.7 + u * 40) * height * 4
+    const sx = u * size.x + side * tall * PINE_WIDE + sway
+    const sy = foot + height * tall
     return {
       at: vec2((sx / size.x) * 2 - 1, (sy / size.y) * 2 - 1),
-      a: vec4(side * 0.3, up * 1.05 - 0.03, tall, smoothstep(2, 6, z)),
-      b: vec4(n, 0, 0, 0),
+      a: vec4(side * PINE_WIDE, height, tall, smoothstep(2, 6, z)),
+      // Which tree, and which way its shadow leans.
+      b: vec4(n, clamp((u - 0.2) * 1.5, -0.6, 0.9), 0, 0),
     }
   },
   s => {
-    // Three sheets of particles; each one shows if its own place is on a branch.
-    let c = vec3(0, 0, 0)
-    let a = 0
+    // The sun stands low behind the hills, so each tree throws a long soft shadow toward us,
+    // to the side the sun is not on. That is what sets it on the ground.
+    const away = -s.a.y / PINE_DEEP
+    const middle = s.b.y * PINE_DEEP * away
+    const width = mix(0.21, 0.05, clamp(away, 0, 1))
+    const inShade = smoothstep(width + 0.05, width - 0.07, abs(s.a.x - middle)) * smoothstep(-0.1, 0.02, away)
+    let a = inShade * smoothstep(1, 0.05, away) * mix(0.38, 0.22, s.a.w)
+    let c = vec3(0.47 * a, 0.6 * a, 0.77 * a)
+    // Three sheets of particles; each one shows if its own place is on a branch or in the snow.
     for (const layer of range(3)) {
       const cell = (2.5 + layer * 0.7) / s.a.z
       const across = s.a.x / cell + 200 + layer * 0.5
       const along = s.a.y / cell + 200 + layer * 0.3
       const g = grain(across, along, cell * s.a.z, cell * s.a.z, 0, 0.21 * layer + s.b.x * 0.13)
       const px2 = (floor(across) + 0.5 - 200 - layer * 0.5) * cell
-      const up = clamp((floor(along) + 0.5 - 200 - layer * 0.3) * cell, 0, 1)
+      const height = (floor(along) + 0.5 - 200 - layer * 0.3) * cell
+      const up = clamp(height, 0, 1)
       // Five skirts, each wider at its hem, drooping at the tips.
       const drop = clamp(up + abs(px2) * 0.35, 0, 1)
       const skirt = fract(drop * 5)
       const wide = (1 - drop) * (1 - 0.52 * skirt) * 0.27 + 0.006
-      const isOn = abs(px2) < wide && up > 0.02 ? 1 : 0
+      // Seen a little from above, the lowest skirt ends in a curve.
+      const isOn = abs(px2) < wide && height > px2 * px2 * 0.35 ? 1 : 0
       const side = px2 / wide
       const isSnow = g.y < 0.12 + smoothstep(0.5, 0.05, skirt) * 0.2 + smoothstep(0.1, -0.9, side) * 0.32 ? 1 : 0
       const green = mix(vec3(0.17, 0.34, 0.4), vec3(0.4, 0.58, 0.62), clamp(0.45 - side * 0.4 + (g.z - 0.5) * 0.6, 0, 1))
-      const tone = mix(mix(green, vec3(1, 1, 1), isSnow), vec3(0.85, 0.905, 0.945), s.a.w * 0.72)
-      const cover = clamp(g.x * 1.3, 0, 1) * isOn
+      // Snow has drifted against the foot: a low uneven mound that the lowest branches sink into.
+      const slope = 1 - pow(px2 / 0.25, 2)
+      const mound = (0.056 + 0.014 * sin(px2 * 34 + s.b.x * 2.3) + 0.009 * sin(px2 * 81 + s.b.x)) * slope
+      const isMound = height < mound && height > -0.012 * slope - g.z * 0.022
+      const drift = mix(vec3(0.84, 0.905, 0.96), vec3(1, 1, 1), smoothstep(-0.012, 0.03, height + (g.y - 0.5) * 0.04))
+      const tone = isMound ? drift : mix(mix(green, vec3(1, 1, 1), isSnow), vec3(0.85, 0.905, 0.945), s.a.w * 0.72)
+      const cover = clamp(g.x * 1.3, 0, 1) * (isMound ? 1 : isOn)
       c = mix(c, tone, cover)
       a = mix(a, 1, cover)
     }
