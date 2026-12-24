@@ -26,8 +26,18 @@ Dragging the mouse leaves a trail of ice glitter in the sky and a small ridge in
 
 ## Install
 
-In the desktop app: click **+** next to the prompt box, then **Plugins**, **Add marketplace**
-with `murrrda/snowfall`, then **Add plugin**.
+In the desktop app, in a local session:
+
+1. Click **+** next to the prompt box, then **Plugins** > **Manage plugins**. If you have no
+   plugins yet, the menu shows **Add plugins** instead: click that.
+2. On the Plugins page, click the **Add** button (**Add plugin** in some versions), then
+   **Add marketplace**.
+3. If it asks where from, choose **Add from a repository**. Enter `murrrda/snowfall` and click
+   **Sync**.
+4. Find **snowfall** on the Plugins page and add it.
+5. Start a new session. The theme is applied when a session starts.
+
+The commands below need [Git](https://git-scm.com/downloads) installed.
 
 At the prompt of a terminal session:
 
