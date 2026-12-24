@@ -1,0 +1,50 @@
+# Snowfall
+
+A light winter look for the [Claude Code](https://claude.com/claude-code) desktop app: snow
+dunes, falling flakes and pines behind the conversation, all made of particles, with Claude
+Code's mascot in a scarf and the small copy of himself he built from snow.
+
+He reacts to what happens in the session:
+
+- while Claude works he jogs on the spot, and bits of code (`>` `<` `+` `/` `_`) rise off his head
+- when Claude needs an answer from you he turns to you and waves
+- when a job is done he leaps and throws a handful of signs
+- click him, or near him, and he bounces; hold the pointer over him and he looks at it
+
+Dragging the mouse leaves a trail of ice glitter in the sky and a small ridge in the snow.
+
+## Install
+
+In the desktop app: click **+** next to the prompt box, then **Plugins**, **Add marketplace**
+with `murrrda/snowfall`, then **Add plugin**.
+
+At the prompt of a terminal session:
+
+```
+/plugin install snowfall --marketplace murrrda/snowfall
+```
+
+From a shell:
+
+```
+claude plugin install snowfall --marketplace murrrda/snowfall
+```
+
+The terminal and the editors draw no themes, so there it changes nothing. Mobile shows a still
+picture. With reduced motion, or without a GPU, the desktop app shows the empty landscape alone.
+
+## What is in it
+
+- `hooks/register.tsx`: sets the colours and the backdrop, and tells the scene whether Claude is
+  working, waiting or done
+- `hooks/snow.ts`: the scene, a GPU shader in Claude Code's own shader language
+- `hooks/start.ts`, `hooks/still.ts`: the pictures shown before the shader is ready, and on mobile
+- `hooks/make-colors.js`: Claude Code's own helper that turns a few colours into a whole theme
+
+Check a change with `claude plugin validate .` and `claude plugin test .`.
+
+## License
+
+MIT, see `LICENSE`. It does not cover `hooks/make-colors.js` and `hooks/make-colors.d.ts`, which
+come with Claude Code and belong to Anthropic, nor Claude Code's mascot, which the scene draws.
+This is a fan-made theme, not an Anthropic product.

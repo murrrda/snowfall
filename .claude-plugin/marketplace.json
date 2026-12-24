@@ -1,0 +1,13 @@
+{
+  "name": "murrrda",
+  "owner": {
+    "name": "murrrda"
+  },
+  "plugins": [
+    {
+      "name": "snowfall",
+      "source": "./"
+    }
+  ],
+  "description": "Mods for Claude Code by murrrda"
+}
