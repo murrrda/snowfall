@@ -50,9 +50,9 @@ const risen = (c: vec4) => {
   return vec4(c.x * rise, c.y * rise, c.z * rise, c.w * rise)
 }
 // `cover` is a promise with teeth: the app adds up what the shapes of a draw cover, their
-// padding included, and hides the WHOLE draw once it is more than that. The sum grows with
-// the window and when the app draws less sharply, so each value holds up to 2560 x 1440 at
-// the lowest sharpness, with room to spare.
+// padding included, and hides the WHOLE draw once it is more than that. So nothing that grows
+// with the window is drawn this way (the snow is part of the picture), and each value has
+// room to spare at the lowest sharpness the app falls to.
 const drawn: typeof shapes = (options, place, paint) => shapes(options, place, s => risen(paint(s)))
 
 // --------------------------------------------------------------- the cursor
@@ -157,7 +157,7 @@ const swellingSnow = (x: number, z: number, u: number) => {
 
 // It stands on the snow right of the message box, as big as that margin allows.
 const margin = () => (1 - clamp(composer.z, 0.5, 1)) * size.x
-const col = () => clamp(margin() * 0.0235, 3.4, 10.5)
+const col = () => clamp(margin() * 0.0235, 3.4, 10.5 * clamp(size.y / 945, 1, 1.4))
 const unit = () => col() * 8.5
 const centerX = () => size.x - max(margin() * 0.5, unit() * 1.25)
 const shown = () => smoothstep(70, 130, margin())
@@ -168,12 +168,13 @@ const seat = () => {
 const groundY = () => (HORIZON - ((1 - seat()) * FOCAL) / CREATURE_DEPTH) * size.y
 
 // The snow is level where the creature stands, so no bank cuts across it.
-const dune = (x: number, z: number, u: number) => {
+const duneWith = (x: number, z: number, u: number, floorHeight: number) => {
   const across = ((u - centerX() / size.x) * size.x) / (unit() * 3.2)
   const along = (z - CREATURE_DEPTH + 0.1) / 0.55
   const level = exp(-(across * across + along * along)) * shown()
-  return mix(swellingSnow(x, z, u), seat(), level)
+  return mix(swellingSnow(x, z, u), floorHeight, level)
 }
+const dune = (x: number, z: number, u: number) => duneWith(x, z, u, seat())
 
 // Where the creature's warmth falls on the snow: 1 at its feet, 0 far off.
 const warmth = (sx: number, sy: number) => {
@@ -202,76 +203,110 @@ const grain = (across: number, along: number, wide: number, tall: number, lean: 
   return vec3(smoothstep(r + 0.45, r - 0.3, d), h2, h3)
 }
 
-// The snow itself: strips laid from the back to the front, so near banks cover far ones.
-const banks = (from: number, to: number, rows: number, across: number, cover: number, seed: number, layers: number) =>
-  drawn(
-    { count: across * 2 + 2, instances: rows, cover, draw: 'strip' },
-    (i, row) => {
-      const u = (floor(i / 2) / across) * 1.04 - 0.02
-      const depth = (row + (i % 2)) / rows
-      const z = 1 / mix(1 / to, 1 / from, depth)
-      const x = ((u - 0.5) * z * (size.x / size.y)) / FOCAL
-      const h = dune(x, z, u)
-      const aspect = size.x / size.y
-      const lean = (dune(x + 0.15, z, u) - h) / 0.15
-      const away = (dune(x, z + 0.15, u) - h) / 0.15
-      const sy = HORIZON - ((1 - h) * FOCAL) / z
+// The snow itself, worked out for the whole window at once, so it fits one of any size: first
+// how high it stands on the screen at each place across, for rows from close to far away. Its last
+// number is the height the creature stands at, the same everywhere...
+const LAND_ACROSS = 256
+const LAND_ROWS = 28
+const LAND_UP = 256
+const LAND_TOP = 0.56 // of the window: no bank reaches higher
+const CLOSE = 1 / 0.6
+const FAR = 1 / 15
+const rowAt = (row: number) => mix(CLOSE, FAR, row / (LAND_ROWS - 1)) // as 1 / depth, which is even on the screen
+const acrossAt = (u: number, z: number) => ((u - 0.5) * z * (size.x / size.y)) / FOCAL
 
-      // How the surface runs on the screen, in points: down it for a whole depth, and across it.
-      const span = 1 / from - 1 / to
-      const deeper = z * 1.04
-      const farther = dune(((u - 0.5) * deeper * aspect) / FOCAL, deeper, u)
-      const fall = -(1 - h) - (farther - h) / 0.04
-      const beside = dune(((u + 0.012 - 0.5) * z * aspect) / FOCAL, z, u + 0.012)
-      const climb = (((beside - h) / 0.012) * FOCAL * size.y) / z
-      return {
-        at: vec2(u * 2 - 1, sy * 2 - 1),
-        a: vec4(clamp(0.62 + lean * 0.75 - away * 0.35, 0, 1), warmth(u * size.x, sy * size.y), z, 1 / z),
-        b: vec4(u, depth * span * FOCAL * size.y, fall, climb),
-      }
-    },
-    s => {
-      const lit = s.a.x
-      const glow = s.a.y
-      const u = s.b.x
-      const near = clamp(s.a.w, 0, 2.5)
-      const snow = mix(vec3(0.735, 0.825, 0.9), vec3(0.985, 0.985, 0.98), smoothstep(0.15, 0.95, lit))
-      const far = mix(snow, vec3(0.95, 0.95, 0.945), smoothstep(3.5, 15, s.a.z))
-      let c = mix(far, vec3(0.985, 0.84, 0.76), glow * 0.5)
+const ridges = buffer({ size: [LAND_ACROSS, LAND_ROWS], float: 32, filter: 'nearest' }, p => {
+  const u = p.uv.x
+  const z = 1 / rowAt(p.cell.y)
+  const x = acrossAt(u, z)
+  const h = dune(x, z, u)
+  const lean = (dune(x + 0.15, z, u) - h) / 0.15
+  const away = (dune(x, z + 0.15, u) - h) / 0.15
+  return vec4(HORIZON - ((1 - h) * FOCAL) / z, clamp(0.62 + lean * 0.75 - away * 0.35, 0, 1), 0, seat())
+})
 
-      const quiet = mix(0.42, 1, smoothstep(0.1, 0.36, abs(u - 0.5)))
-      for (const layer of range(layers)) {
-        const cell = 3.6 + layer * 1.5
-        const across = ((u - time * 0.003 * (1 + layer * 0.35)) * size.x) / cell
-        const g = grain(
-          across,
-          // Each column is set off from the next, or the dots would stand in rows.
-          s.b.y / cell + fract(floor(across) * 0.618),
-          cell,
-          s.b.z * cell,
-          (s.b.w * cell) / size.x,
-          seed + layer * 0.37,
-        )
-        const shade = clamp(lit * 1.1 - 0.12 + (g.y - 0.5) * 0.75, 0, 1)
-        const cool = mix(vec3(0.4, 0.56, 0.73), vec3(1, 1, 1), smoothstep(0.36, 0.62, shade))
-        const ember = max(smoothstep(0.02, 0.12, glow * 0.62 - g.y), g.z > 0.985 ? 0.8 : 0)
-        const strength = g.x * mix(0.32, 0.8, clamp(near * 1.3, 0, 1)) * quiet * (g.z > 0.25 ? 1 : 0)
-        c = mix(c, mix(cool, vec3(0.87, 0.46, 0.32), ember), strength)
-      }
+// ...then which row is seen at each spot, near ones hiding far ones. It answers 1 / depth (x),
+// how it is lit (y), whether there is snow at all (z), and how high the snow in front of the
+// creature stands there (w).
+const land = buffer({ size: [LAND_ACROSS, LAND_UP], float: 16 }, p => {
+  const y = p.uv.y * LAND_TOP
+  let before = ridges.at(vec2(p.cell.x, 0))
+  let top = before.x
+  let seen = vec2(CLOSE, before.y)
+  let isFound = y <= top
+  let front = top
+  for (let row = 1; row < LAND_ROWS; row++) {
+    const now = ridges.at(vec2(p.cell.x, row))
+    if (now.x > top) {
+      const part = isFound ? 0 : clamp((y - before.x) / max(now.x - before.x, 0.0001), 0, 1)
+      seen = isFound ? seen : vec2(mix(rowAt(row - 1), rowAt(row), part), mix(before.y, now.y, part))
+      isFound = isFound || y <= now.x
+      top = now.x
+    }
+    front = rowAt(row) >= 1 / CREATURE_DEPTH ? top : front
+    before = now
+  }
+  return vec4(seen.x, seen.y, clamp(((top - y) / LAND_TOP) * LAND_UP + 0.5, 0, 1), front)
+})
 
-      // The cursor's crest: white toward the sun, blue in its own shade.
-      const crest = wake.sample(s.uv)
-      c = mix(c, vec3(0.5, 0.65, 0.81), clamp(crest.x * 0.3 - crest.w * 0.5, 0, 0.8))
-      c = mix(c, vec3(1, 1, 1), clamp(crest.w * 0.9, 0, 0.9))
+// For what stands behind the snow in front of the creature: it hides their feet.
+const behindSnow: typeof shapes = (options, place, paint) =>
+  drawn(options, place, s => {
+    const c = paint(s)
+    const front = land.sample(vec2(s.uv.x, 0.5)).w
+    const shows = smoothstep(-0.001, 0.001, s.uv.y - front)
+    return vec4(c.x * shows, c.y * shows, c.z * shows, c.w * shows)
+  })
 
-      const a = smoothstep(15, 9, s.a.z)
-      return vec4(c.x * a, c.y * a, c.z * a, a)
-    },
-  )
+// The colour of the snow at a spot of the window, dots and all: `seen` is what `land` says there.
+const snowAt = (uv: vec2, seen: vec4) => {
+  const u = uv.x
+  // One step from the table's answer to the exact depth, or the dots would show its cells.
+  const about = clamp(seen.x, FAR, CLOSE)
+  const z = 1 / about
+  const stands = ridges.at(vec2(0, 0)).w
+  const h = duneWith(acrossAt(u, z), z, u, stands)
+  // How the surface runs on the screen, in points: down it for a point of depth, and across it.
+  // Read off the table a step up and a step aside, with the ridges' own jumps kept out.
+  const up = land.sample(vec2(u, (uv.y + 0.004) / LAND_TOP)).x
+  const aside = land.sample(vec2(u + 0.006, uv.y / LAND_TOP)).x
+  const fall = clamp(0.004 / (FOCAL * min(up - seen.x, -0.0008)), -2.5, -0.06)
+  const climb = clamp(((seen.x - aside) / 0.006) * FOCAL * fall, -0.8, 0.8) * size.y
+  const exact = about + clamp((uv.y - HORIZON + (1 - h) * FOCAL * about) / (FOCAL * fall), -0.05, 0.05)
+  const depth = exact * FOCAL * size.y
+
+  const lit = seen.y
+  const near = clamp(about, 0, 2.5)
+  const glow = warmth(u * size.x, uv.y * size.y)
+  const snow = mix(vec3(0.735, 0.825, 0.9), vec3(0.985, 0.985, 0.98), smoothstep(0.15, 0.95, lit))
+  const far = mix(snow, vec3(0.95, 0.95, 0.945), smoothstep(3.5, 15, z))
+  let c = mix(far, vec3(0.985, 0.84, 0.76), glow * 0.5)
+
+  const quiet = mix(0.42, 1, smoothstep(0.1, 0.36, abs(u - 0.5)))
+  for (const layer of range(2)) {
+    const cell = 3.6 + layer * 1.5
+    const across = ((u - time * 0.003 * (1 + layer * 0.35)) * size.x) / cell
+    // Each column is set off from the next, or the dots would stand in rows.
+    const g = grain(across, depth / cell + fract(floor(across) * 0.618), cell, fall * cell, (climb * cell) / size.x, 0.53 + layer * 0.37)
+    const shade = clamp(lit * 1.1 - 0.12 + (g.y - 0.5) * 0.75, 0, 1)
+    const cool = mix(vec3(0.4, 0.56, 0.73), vec3(1, 1, 1), smoothstep(0.36, 0.62, shade))
+    const ember = max(smoothstep(0.02, 0.12, glow * 0.62 - g.y), g.z > 0.985 ? 0.8 : 0)
+    // The second sheet of dots lies on the near snow alone.
+    const sheet = layer < 0.5 ? 1 : smoothstep(0.45, 0.75, near)
+    const strength = g.x * mix(0.32, 0.8, clamp(near * 1.3, 0, 1)) * quiet * sheet * (g.z > 0.25 ? 1 : 0)
+    c = mix(c, mix(cool, vec3(0.87, 0.46, 0.32), ember), strength)
+  }
+
+  // The cursor's crest: white toward the sun, blue in its own shade.
+  const crest = wake.sample(uv)
+  c = mix(c, vec3(0.5, 0.65, 0.81), clamp(crest.x * 0.3 - crest.w * 0.5, 0, 0.8))
+  c = mix(c, vec3(1, 1, 1), clamp(crest.w * 0.9, 0, 0.9))
+  return vec4(c, seen.z * smoothstep(15, 9, z))
+}
 
 // The particles that ride on it.
-const dunes = (from: number, to: number, count: number, cover: number, seed: number) =>
-  drawn(
+const dunes = (from: number, to: number, count: number, cover: number, seed: number, lay: typeof shapes) =>
+  lay(
     { count, cover, draw: 'points' },
     i => {
       const h1 = hash(i, seed + 1)
@@ -334,15 +369,15 @@ const PINES = table([
 // How far a tree's own picture reaches to each side and below its foot, in tree heights.
 const PINE_WIDE = 0.36
 const PINE_DEEP = 0.28
-const pines = drawn(
-  { count: 4, instances: 9, cover: 0.24, draw: 'strip' },
+const pines = behindSnow(
+  { count: 4, instances: 9, cover: 0.31, draw: 'strip' },
   (i, n) => {
     const tree = PINES.at(n)
     const u = tree.x
     const z = tree.y
     const h = dune(((u - 0.5) * z * (size.x / size.y)) / FOCAL, z, u)
     const foot = (HORIZON - ((1 - h) * FOCAL) / z) * size.y
-    const tall = (tree.z * min(size.y, 1100)) / 945
+    const tall = (tree.z * clamp(size.y, 600, 1250)) / 945
     const side = (i % 2) * 2 - 1
     const up = floor(i / 2)
     const height = up * (1.02 + PINE_DEEP) - PINE_DEEP
@@ -424,8 +459,8 @@ const glints = drawn(
 )
 
 // Snow the wind lifts off the ridges and carries a little way before it settles.
-const spindrift = drawn(
-  { count: 8000, cover: 0.115, draw: 'points' },
+const spindrift = behindSnow(
+  { count: 8000, cover: 0.155, draw: 'points' },
   i => {
     const h1 = hash(i, 41)
     const h2 = hash(i, 42)
@@ -848,7 +883,7 @@ const frontTone = (shade: number, x: number, y: number, h: number, calm: number)
   return mix(mix(cheeks, vec3(1, 1, 1), frost), vec3(0.95, 0.76, 0.64), badge(x, y) * 0.6)
 }
 
-const creatureFill = drawn(
+const creatureFill = behindSnow(
   { count: 4, instances: 24, cover: 0.08, draw: 'strip' },
   (i, face) => {
     const him = pose()
@@ -993,8 +1028,8 @@ const bodySpecks = (count: number, faces: number, first: number, cover: number) 
 )
 
 // The specks on its arms and legs.
-const limbSpecks = drawn(
-  { count: 224, instances: 18, cover: 0.035, draw: 'points' },
+const limbSpecks = behindSnow(
+  { count: 224, instances: 18, cover: 0.058, draw: 'points' },
   (i, face) => {
     const him = pose()
     const yaw = yawFor(him)
@@ -1259,7 +1294,7 @@ const faceSpeck = (i: number, him: Pose) => {
 const HEAP = 1100
 const DUST = 1500
 const heapDustAndFace = drawn(
-  { count: HEAP + DUST + FACE, cover: 0.085, draw: 'points' },
+  { count: HEAP + DUST + FACE, cover: 0.13, draw: 'points' },
   i => {
     const him = pose()
     if (i >= HEAP + DUST) {
@@ -1372,7 +1407,7 @@ const puffs = drawn(
 // ---------------------------------------------------------- the falling snow
 
 const flakes = drawn(
-  { count: 3600, cover: 0.135, draw: 'points' },
+  { count: 3600, cover: 0.155, draw: 'points' },
   i => {
     const h1 = hash(i, 31)
     const h2 = hash(i, 32)
@@ -1418,7 +1453,7 @@ const besideCreature = (sx: number, sy: number) => {
 const SHED = 160 // grains a frame at most, two to a point of the way
 const PRESSED = 110
 const glitter = drawn(
-  { count: SHED, instances: RING, cover: 0.3, draw: 'points' },
+  { count: SHED, instances: RING, cover: 0.5, draw: 'points' },
   (i, row) => {
     const path = shed.at(vec2(WAY, row))
     const pace = shed.at(vec2(PACE, row))
@@ -1515,15 +1550,15 @@ const sky = picture(p => {
   const ox = (x - 0.2) * (size.x / size.y)
   const oy = y - HORIZON - 0.03
   const sun = exp(-(ox * ox * 2.2 + oy * oy * 11))
-  // It lights the sky. The snow below stays snow, up to where the banks begin, so the pines
-  // would still stand on something if the banks were ever left out.
-  const side = smoothstep(0.16, 0.52, abs(x - 0.5))
-  const ground = smoothstep(0.02, -0.055, y - HORIZON - side * 0.03)
-  const field = mix(vec3(0.95, 0.955, 0.955), vec3(0.79, 0.86, 0.915), smoothstep(0, 0.6, down + side * 0.25))
-  const c = mix(mix(base, vec3(1, 0.925, 0.86), sun * 0.75), field, ground * 0.92)
-  // A grain too fine to see, so the long gradient has no steps.
-  const grain = (fract(sin(p.pixel.x * 0.129898 + p.pixel.y * 0.78233) * 43758.5) - 0.5) / 160
-  return risen(vec4(c.x + grain, c.y + grain, c.z + grain, 1))
+  const lightOnAir = mix(base, vec3(1, 0.925, 0.86), sun * 0.75)
+  let c = lightOnAir
+  if (y < LAND_TOP) {
+    const ground = snowAt(p.uv, land.sample(vec2(x, y / LAND_TOP)))
+    c = mix(c, vec3(ground.x, ground.y, ground.z), ground.w)
+  }
+  // A noise too fine to see, so the long gradient has no steps.
+  const noise = (fract(sin(p.pixel.x * 0.129898 + p.pixel.y * 0.78233) * 43758.5) - 0.5) / 160
+  return risen(vec4(c.x + noise, c.y + noise, c.z + noise, 1))
 })
 
 export default shader({
@@ -1532,23 +1567,23 @@ export default shader({
     memory,
     shed,
     wake,
+    ridges,
+    land,
     sky,
-    banks(CREATURE_DEPTH, 15, 15, 32, 1.05, 0.11, 1),
-    dunes(CREATURE_DEPTH, 15, 8000, 0.12, 0),
+    dunes(CREATURE_DEPTH, 15, 8000, 0.165, 0, behindSnow),
     pines,
     spindrift,
     creatureFill,
     limbSpecks,
-    bodySpecks(DEEP * ROWS, 2, 0, 0.09),
-    bodySpecks(FRONT_ACROSS * ROWS, 1, 2, 0.09),
+    bodySpecks(DEEP * ROWS, 2, 0, 0.145),
+    bodySpecks(FRONT_ACROSS * ROWS, 1, 2, 0.145),
     heapDustAndFace,
     scarfEnds,
     signs,
-    banks(0.28, CREATURE_DEPTH, 14, 36, 0.8, 0.53, 2),
     shadows,
     twin,
     puffs,
-    dunes(0.42, CREATURE_DEPTH, 9000, 0.055, 5),
+    dunes(0.42, CREATURE_DEPTH, 9000, 0.068, 5, drawn),
     glints,
     flakes,
     glitter,
