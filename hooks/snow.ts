@@ -49,6 +49,10 @@ const risen = (c: vec4) => {
   const rise = smoothstep(0, 1.6, time)
   return vec4(c.x * rise, c.y * rise, c.z * rise, c.w * rise)
 }
+// `cover` is a promise with teeth: the app adds up what the shapes of a draw cover, their
+// padding included, and hides the WHOLE draw once it is more than that. The sum grows with
+// the window and when the app draws less sharply, so each value holds up to 2560 x 1440 at
+// the lowest sharpness, with room to spare.
 const drawn: typeof shapes = (options, place, paint) => shapes(options, place, s => risen(paint(s)))
 
 // --------------------------------------------------------------- the cursor
@@ -199,17 +203,17 @@ const grain = (across: number, along: number, wide: number, tall: number, lean: 
 }
 
 // The snow itself: strips laid from the back to the front, so near banks cover far ones.
-const banks = (from: number, to: number, rows: number, cover: number, seed: number, layers: number) =>
+const banks = (from: number, to: number, rows: number, across: number, cover: number, seed: number, layers: number) =>
   drawn(
-    { count: 130, instances: rows, cover, draw: 'strip' },
+    { count: across * 2 + 2, instances: rows, cover, draw: 'strip' },
     (i, row) => {
-      const u = (floor(i / 2) / 64) * 1.04 - 0.02
+      const u = (floor(i / 2) / across) * 1.04 - 0.02
       const depth = (row + (i % 2)) / rows
       const z = 1 / mix(1 / to, 1 / from, depth)
       const x = ((u - 0.5) * z * (size.x / size.y)) / FOCAL
       const h = dune(x, z, u)
       const aspect = size.x / size.y
-      const across = (dune(x + 0.15, z, u) - h) / 0.15
+      const lean = (dune(x + 0.15, z, u) - h) / 0.15
       const away = (dune(x, z + 0.15, u) - h) / 0.15
       const sy = HORIZON - ((1 - h) * FOCAL) / z
 
@@ -222,7 +226,7 @@ const banks = (from: number, to: number, rows: number, cover: number, seed: numb
       const climb = (((beside - h) / 0.012) * FOCAL * size.y) / z
       return {
         at: vec2(u * 2 - 1, sy * 2 - 1),
-        a: vec4(clamp(0.62 + across * 0.75 - away * 0.35, 0, 1), warmth(u * size.x, sy * size.y), z, 1 / z),
+        a: vec4(clamp(0.62 + lean * 0.75 - away * 0.35, 0, 1), warmth(u * size.x, sy * size.y), z, 1 / z),
         b: vec4(u, depth * span * FOCAL * size.y, fall, climb),
       }
     },
@@ -328,10 +332,10 @@ const PINES = table([
   [0.79, 4.1, 92], [0.905, 3.3, 128], [0.955, 2.5, 185], [0.99, 3, 150],
 ])
 // How far a tree's own picture reaches to each side and below its foot, in tree heights.
-const PINE_WIDE = 0.5
-const PINE_DEEP = 0.36
+const PINE_WIDE = 0.36
+const PINE_DEEP = 0.28
 const pines = drawn(
-  { count: 4, instances: 9, cover: 0.18, draw: 'strip' },
+  { count: 4, instances: 9, cover: 0.24, draw: 'strip' },
   (i, n) => {
     const tree = PINES.at(n)
     const u = tree.x
@@ -421,7 +425,7 @@ const glints = drawn(
 
 // Snow the wind lifts off the ridges and carries a little way before it settles.
 const spindrift = drawn(
-  { count: 8000, cover: 0.03, draw: 'points' },
+  { count: 8000, cover: 0.115, draw: 'points' },
   i => {
     const h1 = hash(i, 41)
     const h2 = hash(i, 42)
@@ -990,7 +994,7 @@ const bodySpecks = (count: number, faces: number, first: number, cover: number) 
 
 // The specks on its arms and legs.
 const limbSpecks = drawn(
-  { count: 224, instances: 18, cover: 0.03, draw: 'points' },
+  { count: 224, instances: 18, cover: 0.035, draw: 'points' },
   (i, face) => {
     const him = pose()
     const yaw = yawFor(him)
@@ -1255,7 +1259,7 @@ const faceSpeck = (i: number, him: Pose) => {
 const HEAP = 1100
 const DUST = 1500
 const heapDustAndFace = drawn(
-  { count: HEAP + DUST + FACE, cover: 0.05, draw: 'points' },
+  { count: HEAP + DUST + FACE, cover: 0.085, draw: 'points' },
   i => {
     const him = pose()
     if (i >= HEAP + DUST) {
@@ -1368,7 +1372,7 @@ const puffs = drawn(
 // ---------------------------------------------------------- the falling snow
 
 const flakes = drawn(
-  { count: 3600, cover: 0.07, draw: 'points' },
+  { count: 3600, cover: 0.135, draw: 'points' },
   i => {
     const h1 = hash(i, 31)
     const h2 = hash(i, 32)
@@ -1414,7 +1418,7 @@ const besideCreature = (sx: number, sy: number) => {
 const SHED = 160 // grains a frame at most, two to a point of the way
 const PRESSED = 110
 const glitter = drawn(
-  { count: SHED, instances: RING, cover: 0.5, draw: 'points' },
+  { count: SHED, instances: RING, cover: 0.3, draw: 'points' },
   (i, row) => {
     const path = shed.at(vec2(WAY, row))
     const pace = shed.at(vec2(PACE, row))
@@ -1511,7 +1515,12 @@ const sky = picture(p => {
   const ox = (x - 0.2) * (size.x / size.y)
   const oy = y - HORIZON - 0.03
   const sun = exp(-(ox * ox * 2.2 + oy * oy * 11))
-  const c = mix(base, vec3(1, 0.925, 0.86), sun * 0.75)
+  // It lights the sky. The snow below stays snow, up to where the banks begin, so the pines
+  // would still stand on something if the banks were ever left out.
+  const side = smoothstep(0.16, 0.52, abs(x - 0.5))
+  const ground = smoothstep(0.02, -0.055, y - HORIZON - side * 0.03)
+  const field = mix(vec3(0.95, 0.955, 0.955), vec3(0.79, 0.86, 0.915), smoothstep(0, 0.6, down + side * 0.25))
+  const c = mix(mix(base, vec3(1, 0.925, 0.86), sun * 0.75), field, ground * 0.92)
   // A grain too fine to see, so the long gradient has no steps.
   const grain = (fract(sin(p.pixel.x * 0.129898 + p.pixel.y * 0.78233) * 43758.5) - 0.5) / 160
   return risen(vec4(c.x + grain, c.y + grain, c.z + grain, 1))
@@ -1524,22 +1533,22 @@ export default shader({
     shed,
     wake,
     sky,
-    banks(CREATURE_DEPTH, 15, 34, 0.5, 0.11, 1),
-    dunes(CREATURE_DEPTH, 15, 8000, 0.03, 0),
+    banks(CREATURE_DEPTH, 15, 15, 32, 1.05, 0.11, 1),
+    dunes(CREATURE_DEPTH, 15, 8000, 0.12, 0),
     pines,
     spindrift,
     creatureFill,
     limbSpecks,
-    bodySpecks(DEEP * ROWS, 2, 0, 0.03),
-    bodySpecks(FRONT_ACROSS * ROWS, 1, 2, 0.04),
+    bodySpecks(DEEP * ROWS, 2, 0, 0.09),
+    bodySpecks(FRONT_ACROSS * ROWS, 1, 2, 0.09),
     heapDustAndFace,
     scarfEnds,
     signs,
-    banks(0.28, CREATURE_DEPTH, 30, 0.6, 0.53, 2),
+    banks(0.28, CREATURE_DEPTH, 14, 36, 0.8, 0.53, 2),
     shadows,
     twin,
     puffs,
-    dunes(0.42, CREATURE_DEPTH, 9000, 0.04, 5),
+    dunes(0.42, CREATURE_DEPTH, 9000, 0.055, 5),
     glints,
     flakes,
     glitter,
