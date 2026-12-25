@@ -168,13 +168,12 @@ const seat = () => {
 const groundY = () => (HORIZON - ((1 - seat()) * FOCAL) / CREATURE_DEPTH) * size.y
 
 // The snow is level where the creature stands, so no bank cuts across it.
-const duneWith = (x: number, z: number, u: number, floorHeight: number) => {
+const dune = (x: number, z: number, u: number) => {
   const across = ((u - centerX() / size.x) * size.x) / (unit() * 3.2)
   const along = (z - CREATURE_DEPTH + 0.1) / 0.55
   const level = exp(-(across * across + along * along)) * shown()
-  return mix(swellingSnow(x, z, u), floorHeight, level)
+  return mix(swellingSnow(x, z, u), seat(), level)
 }
-const dune = (x: number, z: number, u: number) => duneWith(x, z, u, seat())
 
 // Where the creature's warmth falls on the snow: 1 at its feet, 0 far off.
 const warmth = (sx: number, sy: number) => {
@@ -183,29 +182,24 @@ const warmth = (sx: number, sy: number) => {
   return exp(-(ox * ox + oy * oy)) * shown() * (0.8 + 0.35 * mood.busy)
 }
 
-// A dot in each cell of a grid laid on the snow, worked out pixel by pixel: tens of
-// thousands of them for the price of none. `across` and `along` count cells, `wide` and
-// `tall` are a cell's size on the screen in points and `lean` how far a step across
-// climbs, so a dot stays round on any slope. Answers its cover (x), whiteness (y), chance (z).
-const grain = (across: number, along: number, wide: number, tall: number, lean: number, seed: number) => {
+// A dot in each cell of a grid, worked out pixel by pixel: tens of thousands of them for the
+// price of none. `across` and `along` count cells, `cell` is their size on the screen in
+// points, and `lean` how far the grid climbs over one cell. The cells are square on the screen
+// everywhere, so a dot is always round. Answers its cover (x), whiteness (y), chance (z).
+const grain = (across: number, along: number, cell: number, lean: number, seed: number) => {
   const i = floor(across)
   const j = floor(along)
   const h1 = fract(sin(fract(i * 0.1031 + seed) * 78.233 + fract(j * 0.1137) * 127.1) * 4375.85)
   const h2 = fract(h1 * 57.31 + 0.17)
   const h3 = fract(h1 * 131.7 + 0.61)
-  const ox = across - i - 0.2 - 0.6 * h1
-  const oy = along - j - 0.2 - 0.6 * h2
-  const x = ox * wide
-  const y = oy * tall + ox * lean
-  const d = sqrt(x * x + y * y)
-  // Where the snow is seen edge-on a cell is thin, and its dot shrinks to fit.
-  const r = (0.45 + 0.65 * h3) * clamp(abs(tall) / 2.6, 0.3, 1)
-  return vec3(smoothstep(r + 0.45, r - 0.3, d), h2, h3)
+  const x = (across - i - 0.2 - 0.6 * h1) * cell
+  const y = (along - j - 0.2 - 0.6 * h2) * cell + (across - i - 0.2 - 0.6 * h1) * lean
+  const r = 0.45 + 0.65 * h3
+  return vec3(smoothstep(r + 0.45, r - 0.3, sqrt(x * x + y * y)), h2, h3)
 }
 
 // The snow itself, worked out for the whole window at once, so it fits one of any size: first
-// how high it stands on the screen at each place across, for rows from close to far away. Its last
-// number is the height the creature stands at, the same everywhere...
+// how high it stands on the screen at each place across, for rows from close to far away...
 const LAND_ACROSS = 256
 const LAND_ROWS = 28
 const LAND_UP = 256
@@ -222,7 +216,7 @@ const ridges = buffer({ size: [LAND_ACROSS, LAND_ROWS], float: 32, filter: 'near
   const h = dune(x, z, u)
   const lean = (dune(x + 0.15, z, u) - h) / 0.15
   const away = (dune(x, z + 0.15, u) - h) / 0.15
-  return vec4(HORIZON - ((1 - h) * FOCAL) / z, clamp(0.62 + lean * 0.75 - away * 0.35, 0, 1), 0, seat())
+  return vec4(HORIZON - ((1 - h) * FOCAL) / z, clamp(0.62 + lean * 0.75 - away * 0.35, 0, 1), 0, 0)
 })
 
 // ...then which row is seen at each spot, near ones hiding far ones. It answers 1 / depth (x),
@@ -261,22 +255,14 @@ const behindSnow: typeof shapes = (options, place, paint) =>
 // The colour of the snow at a spot of the window, dots and all: `seen` is what `land` says there.
 const snowAt = (uv: vec2, seen: vec4) => {
   const u = uv.x
-  // One step from the table's answer to the exact depth, or the dots would show its cells.
-  const about = clamp(seen.x, FAR, CLOSE)
-  const z = 1 / about
-  const stands = ridges.at(vec2(0, 0)).w
-  const h = duneWith(acrossAt(u, z), z, u, stands)
-  // How the surface runs on the screen, in points: down it for a point of depth, and across it.
-  // Read off the table a step up and a step aside, with the ridges' own jumps kept out.
-  const up = land.sample(vec2(u, (uv.y + 0.004) / LAND_TOP)).x
-  const aside = land.sample(vec2(u + 0.006, uv.y / LAND_TOP)).x
-  const fall = clamp(0.004 / (FOCAL * min(up - seen.x, -0.0008)), -2.5, -0.06)
-  const climb = clamp(((seen.x - aside) / 0.006) * FOCAL * fall, -0.8, 0.8) * size.y
-  const exact = about + clamp((uv.y - HORIZON + (1 - h) * FOCAL * about) / (FOCAL * fall), -0.05, 0.05)
-  const depth = exact * FOCAL * size.y
+  const z = 1 / clamp(seen.x, FAR, CLOSE)
+  // The dots lie on one grid for near and far that rises and falls with the near snow as a
+  // whole. Tied to the slopes themselves they would be drawn out into dashes on the steep ones.
+  const front = seen.w
+  const lean = (land.sample(vec2(u + 0.008, uv.y / LAND_TOP)).w - front) / 0.008
 
   const lit = seen.y
-  const near = clamp(about, 0, 2.5)
+  const near = clamp(seen.x, 0, 2.5)
   const glow = warmth(u * size.x, uv.y * size.y)
   const snow = mix(vec3(0.735, 0.825, 0.9), vec3(0.985, 0.985, 0.98), smoothstep(0.15, 0.95, lit))
   const far = mix(snow, vec3(0.95, 0.95, 0.945), smoothstep(3.5, 15, z))
@@ -287,7 +273,7 @@ const snowAt = (uv: vec2, seen: vec4) => {
     const cell = 3.6 + layer * 1.5
     const across = ((u - time * 0.003 * (1 + layer * 0.35)) * size.x) / cell
     // Each column is set off from the next, or the dots would stand in rows.
-    const g = grain(across, depth / cell + fract(floor(across) * 0.618), cell, fall * cell, (climb * cell) / size.x, 0.53 + layer * 0.37)
+    const g = grain(across, ((uv.y - front) * size.y) / cell + fract(floor(across) * 0.618), cell, (lean * size.y * cell) / size.x, 0.53 + layer * 0.37)
     const shade = clamp(lit * 1.1 - 0.12 + (g.y - 0.5) * 0.75, 0, 1)
     const cool = mix(vec3(0.4, 0.56, 0.73), vec3(1, 1, 1), smoothstep(0.36, 0.62, shade))
     const ember = max(smoothstep(0.02, 0.12, glow * 0.62 - g.y), g.z > 0.985 ? 0.8 : 0)
@@ -406,7 +392,7 @@ const pines = behindSnow(
       const cell = (2.5 + layer * 0.7) / s.a.z
       const across = s.a.x / cell + 200 + layer * 0.5
       const along = s.a.y / cell + 200 + layer * 0.3
-      const g = grain(across, along, cell * s.a.z, cell * s.a.z, 0, 0.21 * layer + s.b.x * 0.13)
+      const g = grain(across, along, cell * s.a.z, 0, 0.21 * layer + s.b.x * 0.13)
       const px2 = (floor(across) + 0.5 - 200 - layer * 0.5) * cell
       const height = (floor(along) + 0.5 - 200 - layer * 0.3) * cell
       const up = clamp(height, 0, 1)
@@ -1120,11 +1106,11 @@ const twin = drawn(
     const lit = clamp((isFront ? 0.6 : isTop ? 0.98 : 0.16) + height * 0.22, 0, 1)
     let c = mix(vec3(0.58, 0.71, 0.84), vec3(0.97, 0.985, 1), lit)
     const wide = 0.52 * col() * TWIN
-    const g = grain(x / 0.52 + 40, y / 0.52 + 40, wide, wide, 0, 0.7)
+    const g = grain(x / 0.52 + 40, y / 0.52 + 40, wide, 0, 0.7)
     c = mix(c, mix(vec3(0.7, 0.81, 0.91), vec3(1, 1, 1), g.y > 0.35 ? 1 : 0), g.x * 0.85)
     // Eyes of crumbled coal: each crumb is there if its own place is inside the oval.
     const bit = 0.36
-    const crumb = grain(x / bit + 60, y / bit + 60, bit * col() * TWIN, bit * col() * TWIN, 0, 0.31)
+    const crumb = grain(x / bit + 60, y / bit + 60, bit * col() * TWIN, 0, 0.31)
     const bitX = (floor(x / bit) + 0.5) * bit
     const bitY = (floor(y / bit) + 0.5) * bit
     const oval = sqrt(pow(abs(abs(bitX) - 4) / 0.85, 2) + pow(abs(bitY - ROW) / 1.4, 2))
